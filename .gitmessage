@@ -1,0 +1,18 @@
+
+# <Area>: <short summary>
+#
+# <One-line intro ending with a colon>:
+# - <single-line bullet>
+# - <single-line bullet>
+#
+# Co-Authored-By: <attribution line, when an AI assistant helped>
+#
+# Example:
+#   Guided tour: smoother camera, voice-over, subtitles and speed control
+#
+#   Improvements to the 3D guided tour:
+#   - Camera makes one slow pan per room, with eased walking and seamless turns
+#   - Voice-over and subtitles, each toggleable mid-tour
+#
+# Lines starting with # are ignored. Enable this template once per clone:
+#   git config commit.template .gitmessage
