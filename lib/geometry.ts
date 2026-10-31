@@ -240,6 +240,34 @@ export function freeDistance(r: Rect, dir: Pt, obstacles: Rect[], maxDist = 6000
   return best;
 }
 
+// ---------------------------------------------------------------- arches in doorways
+
+// The interior doorway nearest to p, for fitting an arch into it. Skips windows, the main door and the
+// household shelter door (HDB doesn't allow changes there).
+export function nearestDoorway(p: Pt, walls: Wall[], openings: Opening[], maxDist = 1200) {
+  let best: { at: Pt; rot: Rot; width: number; height: number } | null = null;
+  let bestD = maxDist;
+  for (const o of openings) {
+    if (o.type === "window" || o.type === "main") continue;
+    const w = walls.find((x) => x.id === o.wallId);
+    if (!w || w.kind === "shelter") continue;
+    const at = pointOnWall(w, o.offset);
+    const dist = Math.hypot(at.x - p.x, at.y - p.y);
+    if (dist >= bestD) continue;
+    const d = wallDir(w);
+    bestD = dist;
+    best = { at, rot: (Math.abs(d.x) >= Math.abs(d.y) ? 0 : 90) as Rot, width: o.width, height: o.height };
+  }
+  return best;
+}
+
+// Centre an arch in the nearest doorway, as wide and tall as the opening.
+export function fitArch(it: Item, walls: Wall[], openings: Opening[], maxDist = 1200): Item {
+  const door = nearestDoorway(it, walls, openings, maxDist);
+  if (!door) return it;
+  return { ...it, x: Math.round(door.at.x), y: Math.round(door.at.y), rot: door.rot, w: Math.round(door.width), h: Math.max(1800, Math.round(door.height || 2100)) };
+}
+
 // ---------------------------------------------------------------- effective plan for a design
 
 export function effectiveWalls(plan: Plan, design: Design): Wall[] {

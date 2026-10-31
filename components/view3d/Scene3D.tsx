@@ -1769,7 +1769,7 @@ function ItemNode({ id, design, look, ceilingM }: { id: string; design: Design; 
   const itemLook: Look = it.color ? { ...look, fabric: it.color, cabinet: it.color, cabinetFinish: undefined } : look;
   return (
     <group
-      userData={{ itemId: id }}
+      userData={{ itemId: id, passThrough: cat.kind === "archFrame" }}
       position={[it.x * M, (it.elevation ?? 0) * M, it.y * M]}
       rotation-y={(-it.rot * Math.PI) / 180}
       onClick={(e) => {

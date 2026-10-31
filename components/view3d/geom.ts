@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import type { P2 } from "@/lib/curves";
 
 // Shared geometry for the 3D view. UVs are in metres so procedural textures keep real-world scale
 // (a texture with repeat = 1 / tileSizeM looks the same on a bedside and on a wardrobe).
@@ -155,5 +157,51 @@ export function foliageGeometry(seed: string, clusters: [number, number, number,
   g.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2));
   g.computeVertexNormals();
   cache.set(key, g);
+  return g;
+}
+
+const vec = (pts: P2[], flipY: boolean) => pts.map((p) => new THREE.Vector2(p.x, flipY ? -p.y : p.y));
+
+// Extruded outline for the curved pieces, smooth along curves but crisp at corners. `soft` rounds the
+// top and bottom edges (cushions, worktops) without changing the overall size.
+function extrude(outline: P2[], holes: P2[][], depth: number, flipY: boolean, soft: number) {
+  const shape = new THREE.Shape(vec(outline, flipY));
+  for (const h of holes) shape.holes.push(new THREE.Path(vec(h, flipY)));
+  const b = Math.min(soft, depth * 0.45);
+  const raw = new THREE.ExtrudeGeometry(shape, {
+    depth: Math.max(depth - 2 * b, 0.001),
+    bevelEnabled: b > 0.0005,
+    bevelThickness: b,
+    bevelSize: b,
+    bevelOffset: -b,
+    bevelSegments: 3,
+    curveSegments: 1,
+  });
+  raw.translate(0, 0, b);
+  const g = toCreasedNormals(raw, Math.PI / 5);
+  raw.dispose();
+  return g;
+}
+
+// A plan outline (x across, y towards the front, metres) raised from the floor to `height`.
+export function prismGeometry(key: string, outline: P2[], height: number, soft = 0) {
+  const k = `prism|${key}`;
+  let g = cache.get(k);
+  if (!g) {
+    g = extrude(outline, [], height, true, soft).rotateX(-Math.PI / 2);
+    cache.set(k, g);
+  }
+  return g;
+}
+
+// A front-view outline (x across, y up, metres), optionally with openings, given `depth` front to back
+// and centred on the item's depth.
+export function facadeGeometry(key: string, outline: P2[], depth: number, holes: P2[][] = []) {
+  const k = `facade|${key}`;
+  let g = cache.get(k);
+  if (!g) {
+    g = extrude(outline, holes, depth, false, 0).translate(0, 0, -depth / 2);
+    cache.set(k, g);
+  }
   return g;
 }

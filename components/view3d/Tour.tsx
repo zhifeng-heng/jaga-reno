@@ -59,7 +59,7 @@ interface Span {
   half: number;
 }
 
-const PASSABLE_KINDS = new Set<FurnitureKind>(["rug", "curtain", "pendant", "ceilingFan", "tv"]);
+const PASSABLE_KINDS = new Set<FurnitureKind>(["rug", "rugRound", "curtain", "pendant", "ceilingFan", "tv", "archFrame"]);
 
 class Grid {
   x0: number;
@@ -542,7 +542,7 @@ export function useClearView(active: boolean) {
     }
     const c = state.camera.position;
     state.scene.traverse((o) => {
-      if (!o.userData?.itemId) return;
+      if (!o.userData?.itemId || o.userData.passThrough) return; // arches stay put as we walk through them
       let box = boxes.current.get(o.uuid);
       if (!box) {
         box = new THREE.Box3().setFromObject(o);

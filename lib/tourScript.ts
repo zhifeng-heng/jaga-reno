@@ -52,7 +52,7 @@ export function fallbackScript(project: Project, design: Design, tour: Tour): To
     const decision = di >= 0 ? design.decisions![di] : undefined;
     const items = itemsInRoom(project, design, s.roomId)
       .map((it) => getCatalog(it.catalogId))
-      .filter((c) => c && !["rug", "pendant", "ceilingFan", "curtain", "plant"].includes(c.kind));
+      .filter((c) => c && !["rug", "rugRound", "pendant", "ceilingFan", "curtain", "plant"].includes(c.kind));
     const main = items.sort((a, b) => (b!.w * b!.d) - (a!.w * a!.d))[0];
     const why = decision ? firstSentence(decision.text) : speakable(main?.reasons?.[0]?.text ?? "");
     return `${i === 1 ? "First, the" : "Now the"} ${name}. ${why}`.trim();

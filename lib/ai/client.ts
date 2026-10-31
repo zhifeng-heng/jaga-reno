@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { create } from "zustand";
 import { getCatalog } from "@/lib/catalog";
 import { MATERIALS } from "@/lib/materials";
-import { distToSegment, effectiveWalls, projectOnWall, settleItems, uid, wallLength } from "@/lib/geometry";
+import { distToSegment, effectiveOpenings, effectiveWalls, fitArch, projectOnWall, settleItems, uid, wallLength } from "@/lib/geometry";
 import { newDesign } from "@/lib/seed/hdb4room";
 import type { Decision, Design, HouseholdProfile, Item, Opening, Plan, Room, Rot, Underlay, Wall } from "@/lib/types";
 import { underlayUrl } from "../media";
@@ -152,9 +152,13 @@ export function conceptToDesign(c: ConceptOut, plan: Plan): Design {
   return design;
 }
 
-const NO_SETTLE = new Set(["rug", "ceilingFan", "pendant", "curtain"]);
+const NO_SETTLE = new Set(["rug", "rugRound", "ceilingFan", "pendant", "curtain", "archFrame"]);
 function settle(d: Design, plan: Plan) {
-  return settleItems(d.items, effectiveWalls(plan, d), (it) => NO_SETTLE.has(getCatalog(it.catalogId)?.kind ?? ""));
+  const walls = effectiveWalls(plan, d);
+  const openings = effectiveOpenings(plan, d);
+  // Arches go inside a doorway; the AI's coordinates are close but not exact.
+  const items = d.items.map((it) => (getCatalog(it.catalogId)?.kind === "archFrame" ? fitArch(it, walls, openings) : it));
+  return settleItems(items, walls, (it) => NO_SETTLE.has(getCatalog(it.catalogId)?.kind ?? ""));
 }
 
 // ---------------------------------------------------------------- ask

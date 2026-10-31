@@ -62,6 +62,7 @@ export function resolveLook(design: Design): Look {
     accent: t.palette.accent,
     white: "#f6f4f0",
     ceiling: t.palette.ceiling,
+    wall: t.palette.wall,
     cabinetFinish: cab,
     counterFinish: ctr,
   };

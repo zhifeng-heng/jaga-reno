@@ -8,9 +8,11 @@ import {
   distToSegment,
   effectiveOpenings,
   effectiveWalls,
+  fitArch,
   footprintSize,
   freeDistance,
   inflate,
+  nearestDoorway,
   itemRect,
   labelPoint,
   planBounds,
@@ -182,7 +184,12 @@ export default function Plan2D() {
 
   // ---------------------------------------------------------------- snapping helpers
 
+  const isArch = (it: Item) => getCatalog(it.catalogId)?.kind === "archFrame";
+
   const snapItemPos = (it: Item, x: number, y: number) => {
+    // An arch dropped near a doorway clicks into it.
+    const door = isArch(it) ? nearestDoorway({ x, y }, walls, openings, 600) : null;
+    if (door) return { x: Math.round(door.at.x), y: Math.round(door.at.y) };
     let nx = snap(x, 10);
     let ny = snap(y, 10);
     const { sx, sy } = footprintSize(it);
@@ -322,7 +329,11 @@ export default function Plan2D() {
     gesture.current = null;
     if (!g) return;
     if (g.kind === "pan" && !g.moved) select(g.target ?? null);
-    if (g.kind === "item" && g.moved && drag) useStore.getState().updateItem(g.id, { x: drag.x, y: drag.y }, false);
+    if (g.kind === "item" && g.moved && drag) {
+      const it = design.items.find((x) => x.id === g.id);
+      const fitted = it && isArch(it) ? fitArch({ ...it, x: drag.x, y: drag.y }, walls, openings, 10) : null;
+      useStore.getState().updateItem(g.id, fitted ? { x: fitted.x, y: fitted.y, rot: fitted.rot, w: fitted.w, h: fitted.h } : { x: drag.x, y: drag.y }, false);
+    }
     if (drag) setDrag(null);
   };
 
@@ -680,7 +691,7 @@ export default function Plan2D() {
 
 function layerOf(it: Item) {
   const k = getCatalog(it.catalogId)?.kind;
-  if (k === "rug") return 0;
+  if (k === "rug" || k === "rugRound") return 0;
   if ((it.elevation ?? 0) >= 400 || k === "pendant" || k === "ceilingFan") return 3;
   if (k === "curtain") return 2;
   return 1;
@@ -829,7 +840,7 @@ function Measurements({ item, design, plan, walls, fs }: { item: Item; design: D
   const obstacles: Rect[] = [
     ...walls.map(wallRect),
     ...design.items
-      .filter((x) => x.id !== item.id && (x.elevation ?? 0) < 400 && getCatalog(x.catalogId)?.kind !== "rug" && getCatalog(x.catalogId)?.kind !== "curtain")
+      .filter((x) => x.id !== item.id && (x.elevation ?? 0) < 400 && !["rug", "rugRound", "curtain", "archFrame"].includes(getCatalog(x.catalogId)?.kind ?? ""))
       .map(itemRect),
   ];
   void plan;

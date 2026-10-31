@@ -31,7 +31,8 @@ export interface Issue {
   at?: Pt;
 }
 
-const SOFT: FurnitureKind[] = ["rug", "curtain"];
+const SOFT: FurnitureKind[] = ["rug", "rugRound", "curtain"];
+const PASS_THROUGH: FurnitureKind[] = ["archFrame"]; // sits inside a doorway; people walk through it
 const OVERHEAD: FurnitureKind[] = ["pendant", "ceilingFan", "kitchenWall", "mirrorCabinet", "shelves", "tv"];
 const SEATS_UNDER: FurnitureKind[] = ["diningChair", "officeChair", "bench"];
 const TABLES: FurnitureKind[] = ["diningTable", "desk", "island"];
@@ -42,7 +43,7 @@ const nameOf = (it: Item) => getCatalog(it.catalogId)?.name ?? "Item";
 
 function isFloorSolid(it: Item) {
   const k = kindOf(it);
-  if (!k || SOFT.includes(k) || OVERHEAD.includes(k)) return false;
+  if (!k || SOFT.includes(k) || OVERHEAD.includes(k) || PASS_THROUGH.includes(k)) return false;
   return (it.elevation ?? 0) < 400;
 }
 
@@ -82,7 +83,7 @@ export function runChecks(plan: Plan, design: Design, profile?: HouseholdProfile
   // 2. furniture inside walls
   for (const it of items) {
     const k = kindOf(it);
-    if (!k || k === "rug" || k === "ceilingFan" || k === "pendant") continue;
+    if (!k || k === "rug" || k === "rugRound" || k === "ceilingFan" || k === "pendant" || PASS_THROUGH.includes(k)) continue;
     const r = rectById.get(it.id)!;
     if (wallRects.some((w) => rectsOverlap(r, w, 25))) {
       issues.push({

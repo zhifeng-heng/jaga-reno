@@ -167,7 +167,7 @@ function ThemesPanel() {
 
 // ---------------------------------------------------------------- furnish
 
-const CATS: (CatalogCategory | "All")[] = ["All", "Living", "Dining", "Bedroom", "Study", "Kitchen", "Bath", "Utility", "Decor", "Lighting"];
+const CATS: (CatalogCategory | "All")[] = ["All", "Living", "Dining", "Bedroom", "Study", "Kitchen", "Bath", "Utility", "Decor", "Lighting", "Curves & arches"];
 
 function FurnishPanel() {
   const design = useDesign();

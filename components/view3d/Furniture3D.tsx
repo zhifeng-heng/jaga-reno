@@ -5,7 +5,8 @@ import * as THREE from "three";
 import type { ThreeElements } from "@react-three/fiber";
 import { fabricWeave, stoneSlab, woodGrain, type SurfaceMaps } from "@/lib/textures";
 import type { FurnitureKind, Item, Look } from "@/lib/types";
-import { boxGeometry, foliageGeometry, pleatGeometry } from "./geom";
+import { archFrameOutline, archOutline, bulge, bulgeBand, cup, ellipse, quarterRound, reededBand, roundEnd, sector, type P2 } from "@/lib/curves";
+import { boxGeometry, facadeGeometry, foliageGeometry, pleatGeometry, prismGeometry } from "./geom";
 
 // Local coords in metres: origin = footprint centre at the item's base.
 // Width along X, depth along Z (back at -Z, front at +Z), height along +Y.
@@ -148,6 +149,7 @@ function makeMats(l: Look) {
     cabinet: cabinetMaterial(l),
     counter: counterMaterial(l),
     white: std(l.white, 0.5),
+    plaster: std(l.wall ?? mix(l.white, "#efe9df", 0.3), 0.88),
     porcelain: glossMat(l.white, 0.12, 1),
     gap: std("#2b2926", 0.9),
     black: std("#161616", 0.45),
@@ -1044,13 +1046,176 @@ function FloorLamp({ W, D, H, M }: BP) {
   );
 }
 
+// ---------------------------------------------------------------- curves & arches
+
+const k = (...n: number[]) => n.map((v) => v.toFixed(4)).join("|");
+const rect = (w: number, h: number): P2[] => [
+  { x: -w / 2, y: 0 },
+  { x: w / 2, y: 0 },
+  { x: w / 2, y: h },
+  { x: -w / 2, y: h },
+];
+
+function Shape({ g, m, y = 0, z = 0, cast = true }: { g: THREE.BufferGeometry; m: THREE.Material; y?: number; z?: number; cast?: boolean }) {
+  return <mesh position={[0, y, z]} geometry={g} material={m} castShadow={cast} receiveShadow />;
+}
+
+// Plaster arch fitted inside a square doorway: two slim jambs and a curved head.
+function ArchFrame({ W, D, H, M }: BP) {
+  const jamb = Math.min(0.06, W * 0.08);
+  return <Shape g={facadeGeometry(`arch|${k(W, D, H)}`, archFrameOutline(W, H, jamb, 0.04), D)} m={M.plaster} />;
+}
+
+function ArchNiche({ W, D, H, M }: BP) {
+  const side = Math.min(0.12, W * 0.15);
+  const y0 = Math.min(0.15, H * 0.1);
+  const ow = W - 2 * side;
+  const oh = H - 2 * y0;
+  const back = 0.02;
+  const spring = y0 + oh - Math.min(ow / 2, oh);
+  const n = spring - y0 > 0.9 ? 2 : spring - y0 > 0.45 ? 1 : 0;
+  const ys = Array.from({ length: n }, (_, i) => y0 + ((spring - y0) * (i + 1)) / (n + 1));
+  const sd = D - back - 0.02;
+  const sz = -D / 2 + back + sd / 2;
+  return (
+    <group>
+      <Shape g={facadeGeometry(`niche|${k(W, D, H)}`, rect(W, H), D - back, [archOutline(ow, oh, y0)])} m={M.plaster} z={back / 2} />
+      <Box p={[0, H / 2, -D / 2 + back / 2]} s={[W, H, back]} m={M.wood} />
+      {ys.map((y, i) => (
+        <group key={i}>
+          <Box p={[0, y, sz]} s={[ow, 0.025, sd]} m={M.wood} />
+          <Box p={[0, y - 0.016, sz + sd / 2 - 0.03]} s={[ow - 0.04, 0.006, 0.012]} m={M.led} cast={false} />
+        </group>
+      ))}
+      {n > 0 && <Cyl p={[ow * 0.2, ys[0] + 0.0125 + 0.09, sz]} rt={Math.min(0.05, sd * 0.3)} rb={Math.min(0.035, sd * 0.25)} h={0.18} m={M.pot} seg={20} />}
+    </group>
+  );
+}
+
+// Curved partition: a plastered board wall on an arc. Low walls get a rounded timber cap.
+function CurvedWall({ W, D, H, M }: BP) {
+  const t = Math.min(0.1, D * 0.8, W * 0.2);
+  const low = H < 1.5;
+  const capT = 0.03;
+  const bodyH = low ? H - capT : H;
+  const { R, half, cy } = bulge(W, D, t);
+  const e = 0.015;
+  return (
+    <group>
+      <Shape g={prismGeometry(`cwall|${k(W, D, bodyH, t)}`, bulgeBand(W, D, t), bodyH)} m={M.plaster} />
+      {low && <Shape g={prismGeometry(`ccap|${k(W, D, t)}`, sector(0, cy, R + e, R - t - e, -half - e / R, half + e / R, 1, 40), capT, 0.012)} m={M.wood} y={bodyH} />}
+    </group>
+  );
+}
+
+function CurvedPanel({ W, D, H, M }: BP) {
+  const t = Math.min(0.06, D * 0.8);
+  const reed = Math.min(0.012, t * 0.3);
+  return <Shape g={prismGeometry(`flute|${k(W, D, H, t)}`, reededBand(W, D, t, 0.045, reed), H)} m={M.wood} />;
+}
+
+// Armless sofa on an arc, wrapping around the coffee table in front of it.
+function SofaCurved({ W, D, H, M }: BP) {
+  const legH = 0.07;
+  const baseTop = 0.3;
+  const seatTop = 0.44;
+  const seat = Math.min(0.85, D * 0.8);
+  const { R, half, cy } = cup(W, D, seat);
+  const bt = Math.min(0.2, seat * 0.25);
+  const n = W > 2.2 ? 4 : W > 1.5 ? 3 : 2;
+  const span = (2 * half) / n;
+  const gap = 0.012 / R;
+  const key = k(W, D, H);
+  const legAt = (r: number, a: number): V3 => [r * Math.sin(a), legH / 2, cy - r * Math.cos(a)];
+  const la = half - 0.1 / R;
+  return (
+    <group>
+      <Shape g={prismGeometry(`scb|${key}`, sector(0, cy, R, R - seat, -half, half, -1, 48), baseTop - legH, 0.025)} m={M.fabricDark} y={legH} />
+      <Shape g={prismGeometry(`scr|${key}`, sector(0, cy, R, R - bt, -half, half, -1, 48), H - legH, 0.04)} m={M.fabric} y={legH} />
+      {Array.from({ length: n }, (_, i) => {
+        const a0 = -half + span * i + gap / 2;
+        const a1 = a0 + span - gap;
+        return (
+          <group key={i}>
+            <Shape g={prismGeometry(`scs|${key}|${i}`, sector(0, cy, R - bt - 0.005, R - seat + 0.01, a0, a1, -1, 16), seatTop - baseTop, 0.05)} m={M.fabric} y={baseTop} />
+            <Shape g={prismGeometry(`scc|${key}|${i}`, sector(0, cy, R - bt, R - bt - 0.14, a0 + gap, a1 - gap, -1, 16), H - seatTop - 0.04, 0.05)} m={M.fabric} y={seatTop} />
+          </group>
+        );
+      })}
+      {[R - 0.08, R - seat + 0.08].flatMap((r) => [-la, la].map((a) => <Box key={`${r}${a}`} p={legAt(r, a)} s={[0.035, legH, 0.035]} m={M.woodDark} />))}
+    </group>
+  );
+}
+
+function IslandCurved({ W, D, H, M }: BP) {
+  const kick = 0.1;
+  const ct = 0.04;
+  const key = k(W, D, H);
+  const bodyH = H - ct - kick;
+  const straight = W - Math.min(D, W);
+  const n = Math.max(1, Math.round(straight / 0.5));
+  return (
+    <group>
+      <Shape g={prismGeometry(`ik|${key}`, roundEnd(W, D, 0.08), kick)} m={M.gap} />
+      <Shape g={prismGeometry(`ib|${key}`, roundEnd(W, D, 0.03), bodyH)} m={M.cabinet} y={kick} />
+      <Shape g={prismGeometry(`it|${key}`, roundEnd(W, D), ct, 0.006)} m={M.counter} y={H - ct} />
+      {Array.from({ length: n }, (_, i) => (
+        <Box key={i} p={[-W / 2 + 0.03 + ((i + 1) * straight) / n, kick + bodyH / 2, -D / 2 + 0.03]} s={[0.005, bodyH - 0.01, 0.006]} m={M.gap} cast={false} />
+      ))}
+    </group>
+  );
+}
+
+// Quarter-round open shelves that finish the end of a cabinet run: flat back, and a flat side against
+// the cabinet (the left side, or the right when mirrored).
+function ShelvesCurved({ W, D, H, M, mirror = false }: BP & { mirror?: boolean }) {
+  const t = 0.025;
+  const n = Math.max(2, Math.round(H / 0.4) + 1);
+  const ys = Array.from({ length: n }, (_, i) => (i * (H - t)) / (n - 1));
+  const g = prismGeometry(`qs|${k(W, D)}|${mirror ? "l" : "r"}`, quarterRound(W, D, mirror), t);
+  const p = 0.018;
+  const s = mirror ? -1 : 1;
+  return (
+    <group>
+      {ys.map((y, i) => (
+        <Shape key={i} g={g} m={M.wood} y={y} />
+      ))}
+      <Box p={[0, H / 2, -D / 2 + p / 2]} s={[W, H, p]} m={M.cabinet} />
+      <Box p={[s * (-W / 2 + p / 2), H / 2, 0]} s={[p, H, D]} m={M.cabinet} />
+      {n > 2 && <Cyl p={[s * (-W / 2 + W * 0.32), ys[1] + t + 0.07, -D / 2 + D * 0.32]} rt={Math.min(0.06, W * 0.15)} rb={Math.min(0.045, W * 0.12)} h={0.14} m={M.pot} seg={16} />}
+      {n > 3 && <Box p={[s * (-W / 2 + W * 0.25), ys[2] + t + 0.1, -D / 2 + D * 0.25]} s={[Math.min(0.18, W * 0.35), 0.2, Math.min(0.14, D * 0.35)]} m={M.books[3]} />}
+    </group>
+  );
+}
+
+function MirrorArch({ W, D, H, M }: BP) {
+  const f = Math.min(0.025, W * 0.05);
+  const fd = Math.min(0.03, D);
+  const inner = archOutline(W - 2 * f, H - 2 * f, f);
+  return (
+    <group>
+      <Shape g={facadeGeometry(`maf|${k(W, H, fd)}`, archOutline(W, H), fd, [inner])} m={M.metal} />
+      <Shape g={facadeGeometry(`mag|${k(W, H)}`, inner, 0.006)} m={M.mirror} cast={false} />
+    </group>
+  );
+}
+
+function RugRound({ W, D, M }: BP) {
+  return (
+    <group>
+      <Shape g={prismGeometry(`rr|${k(W, D)}`, ellipse(W - 0.01, D - 0.01, 64), 0.012, 0.005)} m={M.rug} cast={false} />
+      <Shape g={prismGeometry(`rri|${k(W, D)}`, ellipse(Math.max(W - 0.24, 0.02), Math.max(D - 0.24, 0.02), 64), 0.0125)} m={M.rugInner} cast={false} />
+    </group>
+  );
+}
+
 // ---------------------------------------------------------------- entry point
 
 export function Furniture3D({ item, kind, look, ceilingM }: { item: Item; kind: FurnitureKind; look: Look; ceilingM: number }) {
   const M = useMemo(
     () => makeMats(look),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [look.wood, look.woodDark, look.fabric, look.fabric2, look.metal, look.cabinet, look.counter, look.accent, look.white, look.cabinetFinish?.id, look.counterFinish?.id],
+    [look.wood, look.woodDark, look.fabric, look.fabric2, look.metal, look.cabinet, look.counter, look.accent, look.white, look.wall, look.cabinetFinish?.id, look.counterFinish?.id],
   );
   const W = Math.max(item.w, 10) / 1000;
   const D = Math.max(item.d, 5) / 1000;
@@ -1147,6 +1312,26 @@ export function Furniture3D({ item, kind, look, ceilingM }: { item: Item; kind: 
       return <MirrorCabinet {...p} />;
     case "curtain":
       return <Curtain {...p} />;
+    case "archFrame":
+      return <ArchFrame {...p} />;
+    case "archNiche":
+      return <ArchNiche {...p} />;
+    case "curvedWall":
+      return <CurvedWall {...p} />;
+    case "curvedPanel":
+      return <CurvedPanel {...p} />;
+    case "sofaCurved":
+      return <SofaCurved {...p} />;
+    case "islandCurved":
+      return <IslandCurved {...p} />;
+    case "shelvesCurved":
+      return <ShelvesCurved {...p} />;
+    case "shelvesCurvedLeft":
+      return <ShelvesCurved {...p} mirror />;
+    case "mirrorArch":
+      return <MirrorArch {...p} />;
+    case "rugRound":
+      return <RugRound {...p} />;
     default:
       return <Box p={[0, H / 2, 0]} s={[W, H, D]} m={M.cabinet} />;
   }

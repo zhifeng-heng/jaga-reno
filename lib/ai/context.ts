@@ -297,4 +297,10 @@ export const PLACEMENT_RULES = `PLACEMENT RULES
 - Keep toilets, vanities, showers and the kitchen sink near their current positions (plumbing points); only restyle wet areas.
 - Never remove structural or shelter walls. Do not furnish the aircon ledge.
 - Use the catalogue's default sizes unless the item is resizable; resize wall-to-wall carpentry to fit runs exactly.
-- Clearances: 600mm beside at least one side of a bed; 900mm in front of swing-door wardrobes (600mm for sliding); 900mm behind dining chairs; 1000mm kitchen aisle; 2.0–3.0m from sofa to a 65" TV.`;
+- Clearances: 600mm beside at least one side of a bed; 900mm in front of swing-door wardrobes (600mm for sliding); 900mm behind dining chairs; 1000mm kitchen aisle; 2.0–3.0m from sofa to a 65" TV.
+- Curves & arches (use when the owner asks for curves, arches or a soft/organic style; a few per flat at most):
+  - Arched doorway: put its x,y at an interior door's centre and it is fitted to that opening automatically. Never on the main door, a window or the household shelter door, and never add a new opening for it.
+  - Arched niche and curved fluted feature: back flush against a wall, like a feature wall.
+  - Curved partition / half-height wall: a free-standing divider between zones (e.g. living and dining) with 900mm walkways around it; its front is the bulging side.
+  - Curved sofa: placed like a sofa, front facing the coffee table and TV. Island with rounded end: rounded end towards the main walkway.
+  - Curved end shelf: at the open end of a wardrobe, TV console or kitchen run, back against the same wall; use the right-end version at the run's right-hand end (as you face it) and the left-end version at its left-hand end.`;

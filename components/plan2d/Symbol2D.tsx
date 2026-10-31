@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { bulgeBand, cup, ellipse, quarterRound, reededBand, roundEnd, sector, toPath } from "@/lib/curves";
 import type { FurnitureKind, Item, Look } from "@/lib/types";
 
 // Local plan coords in mm, centred at 0,0. Back at -y, front at +y.
@@ -585,6 +586,88 @@ export function Symbol2D({ item, kind, look, selected }: { item: Item; kind: Fur
       );
       break;
     }
+    case "archFrame": {
+      // Plan of an arch in a doorway: the two jambs, with the curved head overhead shown dashed.
+      const j = Math.min(60, w * 0.08);
+      const plaster = tint(look.wall ?? "#efe9df", 0.1);
+      body = (
+        <>
+          <R x={x0} y={y0} w={j} h={d} fill={plaster} />
+          <R x={x1 - j} y={y0} w={j} h={d} fill={plaster} />
+          <L x1={x0 + j} y1={y0} x2={x1 - j} y2={y0} dash="5 4" sw={0.7} />
+          <L x1={x0 + j} y1={y1} x2={x1 - j} y2={y1} dash="5 4" sw={0.7} />
+          <P d={`M ${x0 + j} 0 A ${w / 2 - j} ${d * 0.45} 0 0 1 ${x1 - j} 0`} dash="5 4" sw={0.8} />
+        </>
+      );
+      break;
+    }
+    case "archNiche": {
+      const side = Math.min(120, w * 0.15);
+      const back = 20;
+      body = (
+        <>
+          <R x={x0} y={y0} w={w} h={d} fill={tint(look.wall ?? "#efe9df", 0.1)} />
+          <R x={x0 + side} y={y0 + back} w={w - 2 * side} h={d - back} fill={tint(look.wood, 0.6)} />
+          <L x1={x0 + side + 20} y1={y1 - 30} x2={x1 - side - 20} y2={y1 - 30} dash="2 3" sw={0.7} stroke="#d9a441" />
+        </>
+      );
+      break;
+    }
+    case "curvedWall":
+      body = <P d={toPath(bulgeBand(w, d, Math.min(100, d * 0.8, w * 0.2)))} fill={tint(look.wall ?? "#efe9df", 0.05)} sw={1.2} />;
+      break;
+    case "curvedPanel": {
+      const t = Math.min(60, d * 0.8);
+      body = <P d={toPath(reededBand(w, d, t, 45, Math.min(12, t * 0.3)))} fill={tint(look.wood, 0.55)} sw={0.8} />;
+      break;
+    }
+    case "sofaCurved": {
+      const seat = Math.min(850, d * 0.8);
+      const { R, half, cy } = cup(w, d, seat);
+      const bt = Math.min(200, seat * 0.25);
+      const n = w > 2200 ? 4 : w > 1500 ? 3 : 2;
+      body = (
+        <>
+          <P d={toPath(sector(0, cy, R, R - seat, -half, half, -1, 48))} fill={tint(look.fabric, 0.65)} />
+          <P d={toPath(sector(0, cy, R, R - bt, -half, half, -1, 48))} fill={tint(look.fabric, 0.45)} />
+          {Array.from({ length: n - 1 }, (_, i) => {
+            const a = -half + ((i + 1) * 2 * half) / n;
+            return <L key={i} x1={(R - bt) * Math.sin(a)} y1={cy - (R - bt) * Math.cos(a)} x2={(R - seat + 15) * Math.sin(a)} y2={cy - (R - seat + 15) * Math.cos(a)} sw={0.9} />;
+          })}
+        </>
+      );
+      break;
+    }
+    case "islandCurved":
+      body = (
+        <>
+          <P d={toPath(roundEnd(w, d))} fill={tint(look.counter, 0.35)} />
+          <P d={toPath(roundEnd(w, d, 40))} sw={0.6} opacity={0.45} />
+        </>
+      );
+      break;
+    case "shelvesCurved":
+    case "shelvesCurvedLeft": {
+      const m = kind === "shelvesCurvedLeft";
+      body = (
+        <>
+          <P d={toPath(quarterRound(w, d, m))} fill={tint(look.wood, 0.6)} />
+          <P d={toPath(quarterRound(w * 0.6, d * 0.6, m).map((p) => ({ x: p.x + (m ? w : -w) * 0.2, y: p.y - d * 0.2 })))} sw={0.6} opacity={0.45} />
+        </>
+      );
+      break;
+    }
+    case "mirrorArch":
+      body = <R x={x0} y={y0} w={w} h={d} rx={Math.min(10, d / 2)} fill="rgba(207, 216, 220, 0.6)" />;
+      break;
+    case "rugRound":
+      body = (
+        <>
+          <P d={toPath(ellipse(w, d, 64))} fill={tint(look.fabric2, 0.72)} stroke={tint(look.fabric2, 0.25)} dash="4 3" sw={0.9} />
+          <P d={toPath(ellipse(Math.max(w - 160, 20), Math.max(d - 160, 20), 64))} stroke={tint(look.fabric2, 0.4)} sw={0.6} />
+        </>
+      );
+      break;
     default:
       body = cross(w, d, tint(look.cabinet, 0.5));
   }

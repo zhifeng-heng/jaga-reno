@@ -125,7 +125,18 @@ export type FurnitureKind =
   | "showerScreen"
   | "mirrorCabinet"
   | "curtain"
-  | "shelves";
+  | "shelves"
+  // curves & arches
+  | "archFrame"
+  | "archNiche"
+  | "curvedWall"
+  | "curvedPanel"
+  | "sofaCurved"
+  | "islandCurved"
+  | "shelvesCurved"
+  | "shelvesCurvedLeft"
+  | "mirrorArch"
+  | "rugRound";
 
 export type CatalogCategory =
   | "Living"
@@ -136,7 +147,8 @@ export type CatalogCategory =
   | "Bath"
   | "Utility"
   | "Decor"
-  | "Lighting";
+  | "Lighting"
+  | "Curves & arches";
 
 export interface CatalogItem {
   id: string;
@@ -234,6 +246,7 @@ export interface Look {
   accent: string;
   white: string;
   ceiling?: string;
+  wall?: string; // main wall paint, for plastered pieces like arches and curved walls
   cabinetFinish?: Material; // drives grain / plain laminate in 3D
   counterFinish?: Material; // drives stone veining in 3D
 }
