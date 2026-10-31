@@ -282,6 +282,14 @@ export interface Design {
   decisions?: Decision[];
   source: "starter" | "ai" | "manual";
   createdAt: number;
+  tourScript?: TourScript; // narration for the guided tour, cached per design
+}
+
+export interface TourScript {
+  key: string; // which tour stops it was written for
+  lines: string[]; // one per stop
+  outro: string;
+  ai: boolean; // written by the AI (vs the free template)
 }
 
 export interface Underlay {

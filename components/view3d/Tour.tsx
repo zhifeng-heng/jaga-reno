@@ -1,6 +1,6 @@
 "use client";
 
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { getCatalog } from "@/lib/catalog";
@@ -29,16 +29,21 @@ const M = 0.001;
 const CELL = 150; // grid resolution, mm
 const BODY = 320; // keep this far from walls, mm
 const EYE = 1.6; // eye height, m
-const PACE = 0.6; // average walking speed, m/s
+const WALK = 0.7; // cruising speed, m/s (an unhurried indoor stroll)
+const RAMP = 1.4; // seconds to speed up from standstill, and to slow down again
+// Default pause at each kind of stop, before narration is taken into account.
+export const DWELL = { entrance: 4, room: 7, peek: 4 } as const;
 
 export interface TourStop {
   title: string;
   subtitle: string;
+  kind: "entrance" | "room" | "peek";
+  roomId?: string;
 }
 
 type Seg =
-  | { kind: "move"; curve: THREE.CatmullRomCurve3; length: number; duration: number; stop: number; endYaw: number }
-  | { kind: "look"; pos: THREE.Vector3; yaws: number[]; duration: number; stop: number };
+  | { kind: "move"; curve: THREE.CatmullRomCurve3; length: number; duration: number; stop: number; startYaw: number; endYaw: number }
+  | { kind: "look"; pos: THREE.Vector3; fromYaw: number; toYaw: number; duration: number; stop: number };
 
 export interface Tour {
   segments: Seg[];
@@ -272,7 +277,7 @@ export function planTour(plan: Plan, design: Design): Tour | null {
     design.items.filter((it) => pointInPolygon(it, r.poly) && (!kinds || kinds.has(getCatalog(it.catalogId)?.kind ?? "rug")));
   const kindOf = (it: Item) => getCatalog(it.catalogId)?.kind;
 
-  type Want = { title: string; subtitle: string; focus: Pt; stand?: Pt; room?: Room; frontOf?: Item; look: "room" | "peek" | "hold" };
+  type Want = { title: string; subtitle: string; focus: Pt; stand?: Pt; room?: Room; frontOf?: Item; look: "room" | "peek" | "entrance" };
   const wants: Want[] = [];
 
   const living = plan.rooms.filter((r) => r.type === "living").sort((a, b) => polygonArea(b.poly) - polygonArea(a.poly))[0];
@@ -294,7 +299,8 @@ export function planTour(plan: Plan, design: Design): Tour | null {
       subtitle: "Step in through the main door",
       focus: livingFocus ?? { x: c.x + n.x * s * 3000, y: c.y + n.y * s * 3000 },
       stand: entry,
-      look: "hold",
+      room: roomAt(plan.rooms, entry),
+      look: "entrance",
     });
   }
 
@@ -340,7 +346,7 @@ export function planTour(plan: Plan, design: Design): Tour | null {
   const peek = (l: { bath: Room; door?: DoorLink }, title: string) => {
     if (!l.door) return;
     const out = { x: l.door.at.x - l.door.into.x * 750, y: l.door.at.y - l.door.into.y * 750 };
-    wants.push({ title, subtitle: `${area(l.bath)} · seen from the doorway`, focus: labelPoint(l.bath.poly), stand: out, look: "peek" });
+    wants.push({ title, subtitle: `${area(l.bath)} · seen from the doorway`, focus: labelPoint(l.bath.poly), stand: out, room: l.bath, look: "peek" });
   };
   const bedTitle = (r: Room) => r.name || "Bedroom";
   const bedSubtitle = (r: Room) => {
@@ -348,19 +354,16 @@ export function planTour(plan: Plan, design: Design): Tour | null {
     const name = bed ? getCatalog(bed.catalogId)?.name : undefined;
     return name ? `${area(r)} · ${name.toLowerCase()}` : area(r);
   };
-  for (const r of ordered) {
-    const bed = itemsIn(r).find((it) => kindOf(it) === "bed" || kindOf(it) === "platformBed");
-    wants.push({ title: bedTitle(r), subtitle: bedSubtitle(r), focus: bed ?? labelPoint(r.poly), room: r, frontOf: bed, look: "room" });
+  // A glimpse of the en-suite first, then the bedroom itself, so the tour ends on a room, not a door.
+  const bedroomStop = (r: Room) => {
     const ens = ensuiteOf(r);
     if (ens) peek(ens, "En-suite bathroom");
-  }
+    const bed = itemsIn(r).find((it) => kindOf(it) === "bed" || kindOf(it) === "platformBed");
+    wants.push({ title: bedTitle(r), subtitle: bedSubtitle(r), focus: bed ?? labelPoint(r.poly), room: r, frontOf: bed, look: "room" });
+  };
+  for (const r of ordered) bedroomStop(r);
   for (const c of common) peek(c, "Common bathroom");
-  for (const r of masters) {
-    const bed = itemsIn(r).find((it) => kindOf(it) === "bed" || kindOf(it) === "platformBed");
-    wants.push({ title: bedTitle(r), subtitle: bedSubtitle(r), focus: bed ?? labelPoint(r.poly), room: r, frontOf: bed, look: "room" });
-    const ens = ensuiteOf(r);
-    if (ens) peek(ens, "En-suite bathroom");
-  }
+  for (const r of masters) bedroomStop(r);
   if (!wants.length) return null;
 
   // Where to stand in a room: 1.6–4 m from what we're showing, in clear view, away from walls, ideally
@@ -374,7 +377,7 @@ export function planTour(plan: Plan, design: Design): Tour | null {
       for (let i = 0; i < grid.nx; i++) {
         if (!grid.ok(i, j, grid.free)) continue;
         const p = grid.center(i, j);
-        if (w.room && !pointInPolygon(p, w.room.poly)) continue;
+        if (w.room && w.look !== "peek" && !pointInPolygon(p, w.room.poly)) continue;
         const d = Math.hypot(p.x - w.focus.x, p.y - w.focus.y);
         if (d < 1600 || d > 4200) continue;
         if (!grid.sees(p, w.focus, grid.open) && !grid.sees(p, { x: (p.x + w.focus.x) / 2, y: (p.y + w.focus.y) / 2 }, grid.open)) continue;
@@ -397,100 +400,233 @@ export function planTour(plan: Plan, design: Design): Tour | null {
     const stand = pickStand(w, here ?? w.focus);
     if (!stand) continue;
     const stop = stops.length;
+    let arrive: number | null = null; // heading as we walk in
     if (here) {
       const path = grid.route(here, stand, grid.free) ?? grid.route(here, stand, grid.open);
       if (!path) continue;
       if (path.length >= 2 && Math.hypot(stand.x - here.x, stand.y - here.y) > 200) {
         const curve = new THREE.CatmullRomCurve3(path.map(toV), false, "centripetal", 0.5);
         const length = curve.getLength();
-        segments.push({ kind: "move", curve, length, duration: length / PACE + 0.8, stop, endYaw: yawTo(stand, w.focus) });
+        segments.push({ kind: "move", curve, length, duration: walkSeconds(length), stop, startYaw: 0, endYaw: 0 });
+        const tail = curve.getPointAt(Math.max(0, 1 - 1.2 / length));
+        arrive = Math.atan2(-(stand.x * M - tail.x), -(stand.y * M - tail.z));
       }
     }
-    stops.push({ title: w.title, subtitle: w.subtitle });
+    stops.push({ title: w.title, subtitle: w.subtitle, kind: w.look, roomId: w.room?.id });
+    // One slow pan across the room, starting on the side we walked in from (so there's no swing back).
     const f = yawTo(stand, w.focus);
-    const yaws = w.look === "room" ? [f, f + 0.55, f - 0.55, f] : w.look === "peek" ? [f, f + 0.25, f - 0.25, f] : [f, f + 0.2, f];
-    segments.push({ kind: "look", pos: toV(stand), yaws, duration: w.look === "room" ? 7 : w.look === "peek" ? 3.5 : 3, stop });
+    const a = w.look === "room" ? 0.42 : w.look === "peek" ? 0.2 : 0.25;
+    const side = arrive === null ? 1 : Math.sign(wrap(arrive - f)) || 1;
+    segments.push({ kind: "look", pos: toV(stand), fromYaw: f + side * a, toYaw: f - side * a, duration: DWELL[w.look], stop });
     here = stand;
   }
   if (!segments.length) return null;
+  // Join the headings: each walk starts facing where the last pan ended and ends facing where the
+  // next pan begins, so the view never jumps between segments.
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i];
+    if (s.kind !== "move") continue;
+    const prev = segments[i - 1];
+    const next = segments[i + 1];
+    const startDir = s.curve.getPointAt(Math.min(1, 1 / s.length)).sub(s.curve.getPointAt(0));
+    s.startYaw = prev?.kind === "look" ? prev.toYaw : Math.atan2(-startDir.x, -startDir.z);
+    s.endYaw = next?.kind === "look" ? next.fromYaw : s.startYaw;
+  }
   return { segments, stops, duration: segments.reduce((s, x) => s + x.duration, 0) };
+}
+
+// Gives each stop its own pause length (e.g. long enough for its narration).
+export function retimeTour(tour: Tour, dwell: (stop: number) => number): Tour {
+  const segments = tour.segments.map((s) => (s.kind === "look" ? { ...s, duration: Math.max(1.5, dwell(s.stop)) } : s));
+  return { ...tour, segments, duration: segments.reduce((a, x) => a + x.duration, 0) };
+}
+
+// Walking time for a stretch: ease in, cruise, ease out (velocity is a smooth curve, no jolts).
+function walkSeconds(length: number) {
+  const ramp = Math.min(RAMP, length / WALK); // short hops never reach full speed
+  return length / WALK + ramp;
+}
+
+// Distance covered after t seconds of a walk of `length` metres lasting `total` seconds.
+function walkDistance(t: number, length: number, total: number): number {
+  const ramp = Math.min(RAMP, total / 2);
+  const v = length / (total - ramp); // cruising speed that makes the numbers add up
+  const rampDist = (v * ramp) / 2;
+  if (t <= 0) return 0;
+  if (t >= total) return length;
+  if (t < ramp) return (v / 2) * (t - (ramp / Math.PI) * Math.sin((Math.PI * t) / ramp));
+  if (t > total - ramp) return length - walkDistance(total - t, length, total);
+  return rampDist + v * (t - ramp);
 }
 
 // ---------------------------------------------------------------- playback
 
-const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+function wrap(a: number) {
+  return Math.atan2(Math.sin(a), Math.cos(a));
+}
 const lerpAngle = (a: number, b: number, t: number) => a + wrap(b - a) * t;
-const smooth = (t: number) => t * t * (3 - 2 * t);
+const smoother = (t: number) => t * t * t * (t * (t * 6 - 15) + 10); // zero speed and acceleration at both ends
+const easeSine = (t: number) => (1 - Math.cos(Math.PI * t)) / 2;
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
-function pose(tour: Tour, t: number): { pos: THREE.Vector3; yaw: number; pitch: number; stop: number } {
+interface Pose {
+  pos: THREE.Vector3;
+  yaw: number;
+  pitch: number;
+  stop: number;
+  kind: "move" | "look";
+  end: number; // when this segment ends (s)
+}
+
+const PITCH_WALK = -0.03;
+const PITCH_LOOK = -0.07;
+
+function pose(tour: Tour, t: number): Pose {
   let acc = 0;
   for (const seg of tour.segments) {
-    if (t <= acc + seg.duration || seg === tour.segments[tour.segments.length - 1]) {
-      const u = Math.min(1, Math.max(0, (t - acc) / seg.duration));
+    const last = seg === tour.segments[tour.segments.length - 1];
+    if (t <= acc + seg.duration || last) {
+      const local = Math.min(seg.duration, Math.max(0, t - acc));
+      const end = acc + seg.duration;
       if (seg.kind === "look") {
-        const n = seg.yaws.length - 1;
-        const k = Math.min(n - 1, Math.floor(u * n));
-        return { pos: seg.pos.clone(), yaw: lerpAngle(seg.yaws[k], seg.yaws[k + 1], smooth(u * n - k)), pitch: -0.1, stop: seg.stop };
+        // One continuous pan, slow at both ends.
+        const u = easeSine(local / seg.duration);
+        return { pos: seg.pos.clone(), yaw: lerpAngle(seg.fromYaw, seg.toYaw, u), pitch: PITCH_LOOK, stop: seg.stop, kind: "look", end };
       }
-      // Ease in and out of each walk; look a metre ahead, then turn towards what we came to see.
-      const e = u - Math.sin(2 * Math.PI * u) / (2 * Math.PI);
-      const d = e * seg.length;
+      const d = walkDistance(local, seg.length, seg.duration);
       const p = seg.curve.getPointAt(Math.min(1, d / seg.length));
-      const ahead = seg.curve.getPointAt(Math.min(1, (d + 1) / seg.length));
+      // Look where we're going (1.6 m ahead), easing in from the last view and out into the next one.
+      const ahead = seg.curve.getPointAt(Math.min(1, (d + 1.6) / seg.length));
       const dx = ahead.x - p.x;
       const dz = ahead.z - p.z;
       const walkYaw = Math.hypot(dx, dz) > 0.05 ? Math.atan2(-dx, -dz) : seg.endYaw;
-      const w = smooth(Math.min(1, Math.max(0, (d - (seg.length - 1.4)) / 1.4)));
-      return { pos: p, yaw: lerpAngle(walkYaw, seg.endYaw, w), pitch: -0.05, stop: seg.stop };
+      const inLen = Math.min(1.8, seg.length * 0.4);
+      const outLen = Math.min(2.2, seg.length * 0.45);
+      const wIn = smoother(clamp01(d / inLen));
+      const wOut = smoother(clamp01((d - (seg.length - outLen)) / outLen));
+      const yaw = lerpAngle(lerpAngle(seg.startYaw, walkYaw, wIn), seg.endYaw, wOut);
+      const pitch = PITCH_LOOK + (PITCH_WALK - PITCH_LOOK) * wIn * (1 - wOut);
+      return { pos: p, yaw, pitch, stop: seg.stop, kind: "move", end };
     }
     acc += seg.duration;
   }
-  const last = tour.segments[tour.segments.length - 1];
-  return { pos: last.kind === "look" ? last.pos.clone() : last.curve.getPointAt(1), yaw: 0, pitch: 0, stop: last.stop };
+  const lastSeg = tour.segments[tour.segments.length - 1];
+  return { pos: lastSeg.kind === "look" ? lastSeg.pos.clone() : lastSeg.curve.getPointAt(1), yaw: 0, pitch: 0, stop: lastSeg.stop, kind: lastSeg.kind, end: tour.duration };
+}
+
+// Hides furniture the camera is about to pass through (a curtain across a doorway, a tall plant on the
+// path), and shows it again once we're clear. Works for the tour and for Walk mode.
+export function useClearView(active: boolean) {
+  const boxes = useRef(new Map<string, THREE.Box3>()); // by object uuid
+  const hidden = useRef(new Set<string>());
+  const age = useRef(0);
+  const getScene = useThree((s) => s.get);
+  useEffect(() => {
+    const h = hidden.current;
+    const b = boxes.current;
+    return () => {
+      // Put back anything still hidden when the tour/walk ends.
+      getScene().scene.traverse((o) => {
+        if (h.has(o.uuid)) o.visible = true;
+      });
+      h.clear();
+      b.clear();
+    };
+  }, [active, getScene]);
+  useFrame((state) => {
+    if (!active) return;
+    // Furniture doesn't move during a tour; re-measure now and then in case the design changes.
+    if (age.current++ > 120) {
+      age.current = 0;
+      boxes.current.clear();
+    }
+    const c = state.camera.position;
+    state.scene.traverse((o) => {
+      if (!o.userData?.itemId) return;
+      let box = boxes.current.get(o.uuid);
+      if (!box) {
+        box = new THREE.Box3().setFromObject(o);
+        boxes.current.set(o.uuid, box);
+      }
+      const near =
+        c.y > box.min.y - 0.1 &&
+        c.y < box.max.y + 0.25 &&
+        c.x > box.min.x - 0.35 &&
+        c.x < box.max.x + 0.35 &&
+        c.z > box.min.z - 0.35 &&
+        c.z < box.max.z + 0.35;
+      if (near && o.visible) {
+        o.visible = false;
+        hidden.current.add(o.uuid);
+      } else if (!near && hidden.current.has(o.uuid)) {
+        o.visible = true;
+        hidden.current.delete(o.uuid);
+      }
+    });
+  });
 }
 
 export function TourControls({
   tour,
   playing,
+  speed = 1,
   run,
   onStop,
+  onArrive,
+  hold,
   onProgress,
   onDone,
 }: {
   tour: Tour;
   playing: boolean;
+  speed?: number; // playback speed (1 = normal)
   run: number;
   onStop: (stop: number) => void;
+  onArrive?: (stop: number) => void; // reached a stop and started looking around (narration starts here)
+  hold?: (stop: number) => boolean; // keep looking at this stop a little longer (narration still talking)
   onProgress: (t: number) => void;
   onDone: () => void;
 }) {
   const t = useRef(0);
   const view = useRef<{ yaw: number; pitch: number } | null>(null);
   const lastStop = useRef(-1);
+  const lastArrive = useRef(-1);
   const lastTick = useRef(-1);
   const done = useRef(false);
-  const cb = useRef({ onStop, onProgress, onDone });
+  const cb = useRef({ onStop, onArrive, hold, onProgress, onDone });
   useEffect(() => {
-    cb.current = { onStop, onProgress, onDone };
-  }, [onStop, onProgress, onDone]);
+    cb.current = { onStop, onArrive, hold, onProgress, onDone };
+  }, [onStop, onArrive, hold, onProgress, onDone]);
   useEffect(() => {
     t.current = 0;
     view.current = null;
     lastStop.current = -1;
+    lastArrive.current = -1;
     lastTick.current = -1;
     done.current = false;
   }, [tour, run]);
+  useClearView(true);
 
   useFrame((state, dt) => {
     const cam = state.camera as THREE.PerspectiveCamera;
     const step = Math.min(dt, 0.1);
-    if (playing && !done.current) t.current = Math.min(tour.duration, t.current + step);
+    if (playing && !done.current) {
+      let next = Math.min(tour.duration, t.current + step * speed);
+      // While the narration for this stop is still talking, linger at the end of its pan.
+      const now = pose(tour, t.current);
+      if (now.kind === "look" && next >= now.end - 0.02 && cb.current.hold?.(now.stop)) next = Math.max(t.current, now.end - 0.02);
+      t.current = next;
+    }
     const p = pose(tour, t.current);
-    // Damped head movement: turns ease in rather than snapping at path corners.
+    // The path is already smooth; this only irons out uneven frame times.
     if (!view.current) view.current = { yaw: p.yaw, pitch: p.pitch };
-    const k = 1 - Math.exp(-step * 3.2);
+    const k = 1 - Math.exp(-step * 14);
     view.current.yaw = lerpAngle(view.current.yaw, p.yaw, k);
     view.current.pitch += (p.pitch - view.current.pitch) * k;
+    if (p.kind === "look" && p.stop !== lastArrive.current) {
+      lastArrive.current = p.stop;
+      cb.current.onArrive?.(p.stop);
+    }
     cam.position.copy(p.pos);
     cam.rotation.set(view.current.pitch, view.current.yaw, 0, "YXZ");
     if (cam.fov !== 66) {

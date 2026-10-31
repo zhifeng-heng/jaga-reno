@@ -6,9 +6,11 @@ import {
   Aperture,
   Box,
   Camera,
+  Captions,
   Check,
   Eye,
   Footprints,
+  Gauge,
   ImagePlus,
   Loader2,
   Maximize2,
@@ -19,9 +21,12 @@ import {
   Rotate3d,
   RotateCcw,
   RotateCw,
+  Sparkles,
   Sun,
   Video,
   View,
+  Volume2,
+  VolumeX,
   Wand2,
 } from "lucide-react";
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -55,7 +60,11 @@ import { wallSlabGeometry } from "./geom";
 import { AiPhotoOverlay, useAiPhoto, type AiCapture } from "./AiPhoto";
 import { captureDepth, captureImage, photoSize } from "./capture";
 import { PathTracer, PHOTO_PRESETS, type PhotoProgress, type PhotoQuality } from "./PathTracer";
-import { planTour, TourControls, type Tour, type TourStop } from "./Tour";
+import { DWELL, planTour, retimeTour, TourControls, useClearView, type Tour, type TourStop } from "./Tour";
+import { lineSeconds, Narrator, silenceAll } from "@/lib/narration";
+import { fallbackScript, requestTourScript, tourScriptKey } from "@/lib/tourScript";
+import { useUsage } from "@/lib/ai/client";
+import type { TourScript } from "@/lib/types";
 import { makeStoredSnapshot } from "@/lib/media";
 
 const M = 0.001; // mm → m
@@ -91,6 +100,41 @@ function drawCaption(ctx: CanvasRenderingContext2D, stop: TourStop | null, w: nu
 
 
 
+// Speaking speed for a tour speed: follows it, within what still sounds natural.
+const speechRate = (speed: number) => Math.min(1.3, Math.max(0.85, speed));
+
+// Subtitle burned into the recorded tour video (bottom centre).
+function drawSubtitle(ctx: CanvasRenderingContext2D, text: string | null, w: number, h: number) {
+  if (!text) return;
+  const k = h / 900;
+  ctx.font = `500 ${26 * k}px system-ui, -apple-system, Segoe UI, sans-serif`;
+  const maxW = w * 0.7;
+  const words = text.split(" ");
+  const lines: string[] = [];
+  let cur = "";
+  for (const word of words) {
+    const t = cur ? `${cur} ${word}` : word;
+    if (ctx.measureText(t).width > maxW && cur) {
+      lines.push(cur);
+      cur = word;
+    } else cur = t;
+  }
+  if (cur) lines.push(cur);
+  const lh = 36 * k;
+  const boxW = Math.max(...lines.map((l) => ctx.measureText(l).width)) + 40 * k;
+  const boxH = lines.length * lh + 22 * k;
+  const x = (w - boxW) / 2;
+  const y = h - boxH - 150 * k;
+  ctx.fillStyle = "rgba(15,15,15,0.66)";
+  ctx.beginPath();
+  ctx.roundRect(x, y, boxW, boxH, 12 * k);
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.textAlign = "center";
+  lines.forEach((l, i) => ctx.fillText(l, w / 2, y + 11 * k + lh * (i + 0.75)));
+  ctx.textAlign = "start";
+}
+
 export default function Scene3D() {
   const project = useProject();
   const design = useDesign();
@@ -107,6 +151,18 @@ export default function Scene3D() {
   const [brightness, setBrightness] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
   const [tour, setTour] = useState<TourState | null>(null);
+  const tourVoice = useStore((s) => s.tourVoice);
+  const tourSubs = useStore((s) => s.tourSubtitles);
+  const tourSpeed = useStore((s) => s.tourSpeed);
+  const { usage } = useUsage();
+  const [subtitle, setSubtitle] = useState<string | null>(null);
+  const [script, setScript] = useState<{ state: "template" | "writing" | "ai" | "error"; message?: string }>({ state: "template" });
+  const narrator = useRef<Narrator | null>(null);
+  const scriptRef = useRef<TourScript | null>(null);
+  const subtitleRef = useRef<string | null>(null);
+  const subsOnRef = useRef(tourSubs);
+  const narrationOnRef = useRef(tourVoice || tourSubs);
+  const tourRunRef = useRef(0);
   const glRef = useRef<HTMLCanvasElement | null>(null);
   const three = useRef<(() => ThreeHandles) | null>(null);
   const viewNameRef = useRef("View");
@@ -166,6 +222,64 @@ export default function Scene3D() {
     setTour((t) => (t ? { ...t, recording: false } : t));
   }, []);
   const onTourStop = useCallback((stop: number) => setTour((t) => (t ? { ...t, stop } : t)), []);
+  const getNarrator = useCallback(() => {
+    narrator.current ??= new Narrator(useStore.getState().tourVoice, (s) => {
+      subtitleRef.current = s;
+      setSubtitle(s);
+    });
+    narrator.current.rate = speechRate(useStore.getState().tourSpeed);
+    return narrator.current;
+  }, []);
+  // Narration for a stop starts when we arrive and the slow look-around begins.
+  const onTourArrive = useCallback(
+    (stop: number) => {
+      const sc = scriptRef.current;
+      if (!sc || !narrationOnRef.current) return;
+      const last = stop === sc.lines.length - 1;
+      getNarrator().say(`${sc.lines[stop] ?? ""}${last ? ` ${sc.outro}` : ""}`, stop);
+    },
+    [getNarrator],
+  );
+  const tourHold = useCallback((stop: number) => {
+    const n = narrator.current;
+    return !!n && narrationOnRef.current && n.busy && n.stop_ === stop;
+  }, []);
+  useEffect(() => {
+    subsOnRef.current = tourSubs;
+    narrationOnRef.current = tourVoice || tourSubs;
+    narrator.current?.setVoice(tourVoice);
+    if (narrator.current) narrator.current.rate = speechRate(tourSpeed);
+    if (!tourVoice && !tourSubs) narrator.current?.stop();
+  }, [tourVoice, tourSubs, tourSpeed]);
+  useEffect(() => {
+    const n = narrator.current;
+    if (!tour) {
+      n?.stop();
+      silenceAll(); // whatever else might still be talking
+      return;
+    }
+    if (!n) return;
+    if (tour.playing) n.resume();
+    else n.pause();
+  }, [tour, tour?.playing]);
+  useEffect(() => {
+    if (walk) silenceAll();
+  }, [walk]);
+  useEffect(
+    () => () => {
+      narrator.current?.stop();
+      silenceAll();
+    },
+    [],
+  );
+  // Switching to another tab pauses the tour (and its voice) rather than talking to an empty room.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") setTour((t) => (t && t.playing ? { ...t, playing: false } : t));
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, []);
   const onTourProgress = useCallback((progress: number) => setTour((t) => (t ? { ...t, progress } : t)), []);
   const onTourDone = useCallback(() => {
     setTour((t) => (t ? { ...t, playing: false, progress: 1 } : t));
@@ -268,6 +382,7 @@ export default function Scene3D() {
     const draw = () => {
       ctx.drawImage(src, 0, 0, out.width, out.height);
       drawCaption(ctx, caption.current, out.width, out.height);
+      if (subsOnRef.current) drawSubtitle(ctx, subtitleRef.current, out.width, out.height);
       raf = requestAnimationFrame(draw);
     };
     draw();
@@ -289,10 +404,39 @@ export default function Scene3D() {
     return true;
   };
   const startTour = (record = false) => {
-    const data = planTour(project.plan, design);
-    if (!data) {
+    const base = planTour(project.plan, design);
+    if (!base) {
       flash("Couldn't find a walking route through this layout");
       return;
+    }
+    // Narration: the AI-written script if this design has one for these stops, else the free template.
+    const key = tourScriptKey(base);
+    const cached = design.tourScript?.key === key ? design.tourScript : null;
+    const sc = cached ?? fallbackScript(project, design, base);
+    scriptRef.current = sc;
+    const narrate = tourVoice || tourSubs;
+    const lineOf = (i: number) => `${sc.lines[i] ?? ""}${i === sc.lines.length - 1 ? ` ${sc.outro}` : ""}`;
+    // Long enough at each stop for its narration (the tour also waits if the voice runs slower).
+    const data = retimeTour(base, (i) => {
+      const kind = base.stops[i]?.kind ?? "room";
+      // Timeline seconds: real speaking time stretched by the tour speed.
+      return narrate ? Math.max(DWELL[kind], (lineSeconds(lineOf(i)) / speechRate(tourSpeed)) * tourSpeed + 1) : DWELL[kind];
+    });
+    narrator.current?.stop();
+    const run = (tour?.run ?? 0) + 1;
+    tourRunRef.current = run;
+    setScript({ state: cached?.ai ? "ai" : "template" });
+    if (narrate && !cached?.ai && usage?.keyConfigured) {
+      // First tour of this design: have the AI write a script that refers back to the owner's brief.
+      setScript({ state: "writing" });
+      const forDesign = design;
+      requestTourScript(project, forDesign, base)
+        .then(({ script: written }) => {
+          useStore.getState().setTourScript(forDesign.id, written);
+          if (tourRunRef.current === run) scriptRef.current = written; // stops not yet reached use it
+          setScript({ state: "ai" });
+        })
+        .catch((e) => setScript({ state: "error", message: e instanceof Error ? e.message : String(e) }));
     }
     finishRecording();
     useStore.getState().select(null);
@@ -301,7 +445,20 @@ export default function Scene3D() {
     setPhoto(null);
     videoName.current = `${project.name} - ${design.name} - tour`;
     const recording = record && startRecording();
-    setTour({ data, playing: true, run: (tour?.run ?? 0) + 1, stop: 0, progress: 0, recording: !!recording });
+    setTour({ data, playing: true, run, stop: 0, progress: 0, recording: !!recording });
+  };
+  const rewriteScript = () => {
+    const base = tour?.data;
+    if (!base) return;
+    setScript({ state: "writing" });
+    const run = tourRunRef.current;
+    requestTourScript(project, design, base)
+      .then(({ script: written }) => {
+        useStore.getState().setTourScript(design.id, written);
+        if (tourRunRef.current === run) scriptRef.current = written;
+        setScript({ state: "ai" });
+      })
+      .catch((e) => setScript({ state: "error", message: e instanceof Error ? e.message : String(e) }));
   };
   // Scene changes while rendering start the photo again.
   const restartPhoto = () => photo && startPhoto(photo.quality);
@@ -342,8 +499,11 @@ export default function Scene3D() {
           onPhotoProgress={onPhotoProgress}
           tour={tour?.data ?? null}
           tourPlaying={!!tour?.playing}
+          tourSpeed={tourSpeed}
           tourRun={tour?.run ?? 0}
           onTourStop={onTourStop}
+          onTourArrive={onTourArrive}
+          tourHold={tourHold}
           onTourProgress={onTourProgress}
           onTourDone={onTourDone}
         />
@@ -485,13 +645,28 @@ export default function Scene3D() {
         </div>
       )}
 
+      {tour && !photo && tourSubs && subtitle && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-[150px] flex justify-center px-4">
+          <p className="max-w-[min(720px,100%)] rounded-xl bg-stone-950/70 px-4 py-2 text-center text-[15px] leading-snug text-white shadow-lg backdrop-blur-sm">{subtitle}</p>
+        </div>
+      )}
       {tour && !photo ? (
         <div className="absolute bottom-3 left-1/2 flex w-[min(560px,calc(100%-24px))] -translate-x-1/2 flex-col gap-2 rounded-xl border border-black/5 bg-white/95 p-3 shadow-lg backdrop-blur">
           <div className="flex items-center gap-2 text-xs font-medium text-stone-800">
             {tour.recording && <span className="h-2 w-2 animate-pulse rounded-full bg-red-600" />}
             <span>{tour.recording ? "Recording the tour…" : tour.progress >= 1 ? "Tour finished" : `Guided tour · ${tour.stop + 1} of ${tour.data.stops.length}`}</span>
-            <span className="ml-auto font-normal text-stone-500">
-              {tour.recording ? "The video downloads when the tour ends" : `${Math.round(tour.data.duration)} s walk-through`}
+            <span className="ml-auto truncate font-normal text-stone-500">
+              {tour.recording
+                ? tourVoice
+                  ? "Downloads at the end · the voice isn't recorded, subtitles are"
+                  : "The video downloads when the tour ends"
+                : script.state === "writing"
+                  ? "Writing your tour script with AI…"
+                  : script.state === "ai"
+                    ? "Script written for your brief"
+                    : script.state === "error"
+                      ? "Using the basic script"
+                      : `${Math.round(tour.data.duration)} s walk-through`}
             </span>
           </div>
           <div className="relative h-1 rounded-full bg-stone-100">
@@ -508,6 +683,48 @@ export default function Scene3D() {
             <button onClick={() => startTour()} className="flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-stone-700 hover:bg-stone-100">
               <RotateCcw size={13} /> Restart
             </button>
+            <label className="flex h-7 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100" title="Tour speed">
+              <Gauge size={13} />
+              <select
+                aria-label="Tour speed"
+                value={tourSpeed}
+                onChange={(e) => useStore.getState().setTourNarration({ speed: Number(e.target.value) })}
+                className="cursor-pointer bg-transparent outline-none"
+              >
+                {[0.75, 1, 1.25, 1.5].map((v) => (
+                  <option key={v} value={v}>
+                    {v === 1 ? "1× speed" : `${v}×`}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <span className="mx-0.5 h-4 w-px bg-stone-200" />
+            <button
+              onClick={() => useStore.getState().setTourNarration({ voice: !tourVoice })}
+              aria-pressed={tourVoice}
+              title={Narrator.canSpeak ? "Voice-over on or off" : "This browser can't speak; subtitles still work"}
+              disabled={!Narrator.canSpeak}
+              className={`flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium disabled:opacity-40 ${tourVoice ? "bg-stone-900 text-white" : "text-stone-700 hover:bg-stone-100"}`}
+            >
+              {tourVoice ? <Volume2 size={13} /> : <VolumeX size={13} />} Voice
+            </button>
+            <button
+              onClick={() => useStore.getState().setTourNarration({ subtitles: !tourSubs })}
+              aria-pressed={tourSubs}
+              title="Subtitles on or off"
+              className={`flex h-7 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium ${tourSubs ? "bg-stone-900 text-white" : "text-stone-700 hover:bg-stone-100"}`}
+            >
+              <Captions size={13} /> Subtitles
+            </button>
+            {usage?.keyConfigured && (tourVoice || tourSubs) && script.state !== "writing" && (
+              <button
+                onClick={rewriteScript}
+                title={script.state === "ai" ? "Write a fresh script with AI (about $0.05)" : "Write a script with AI that refers to your brief (about $0.05)"}
+                className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-stone-500 hover:bg-stone-100 hover:text-stone-800"
+              >
+                <Sparkles size={13} className="text-amber-500" /> {script.state === "ai" ? "Rewrite" : "AI script"}
+              </button>
+            )}
             <div className="ml-auto flex items-center gap-1">
               <button
                 onClick={() => (tour.recording ? finishRecording() : startTour(true))}
@@ -679,7 +896,10 @@ const SceneContent = memo(function SceneContent({
   tour,
   tourPlaying,
   tourRun,
+  tourSpeed,
   onTourStop,
+  onTourArrive,
+  tourHold,
   onTourProgress,
   onTourDone,
 }: {
@@ -699,7 +919,10 @@ const SceneContent = memo(function SceneContent({
   tour: Tour | null;
   tourPlaying: boolean;
   tourRun: number;
+  tourSpeed: number;
   onTourStop: (stop: number) => void;
+  onTourArrive: (stop: number) => void;
+  tourHold: (stop: number) => boolean;
   onTourProgress: (t: number) => void;
   onTourDone: () => void;
 }) {
@@ -763,7 +986,19 @@ const SceneContent = memo(function SceneContent({
     <>
       <CameraRig cam={cam} plan={plan} center={center} span={span} walk={walk || !!tour} spin={spin} turn={turn} locked={photo} />
       {walk && <WalkControls plan={plan} onExit={onExitWalk} />}
-      {tour && <TourControls tour={tour} playing={tourPlaying} run={tourRun} onStop={onTourStop} onProgress={onTourProgress} onDone={onTourDone} />}
+      {tour && (
+        <TourControls
+          tour={tour}
+          playing={tourPlaying}
+          speed={tourSpeed}
+          run={tourRun}
+          onStop={onTourStop}
+          onArrive={onTourArrive}
+          hold={tourHold}
+          onProgress={onTourProgress}
+          onDone={onTourDone}
+        />
+      )}
       {photo ? <PathTracer key={photoRun} quality={photoQuality} lightsOn={evening} onProgress={onPhotoProgress} /> : null}
       <Effects enabled={!photo} />
       {photo && !evening && !cutaway && <WindowPortals plan={plan} walls={walls} openings={openings} ceilingH={ceilingH} />}
@@ -982,6 +1217,7 @@ function eyeLevelView(poly: Pt[]): { from: Pt; to: Pt } {
 // First-person walkthrough: drag to look, W A S D / arrows to move, at standing eye height.
 function WalkControls({ plan, onExit }: { plan: Plan; onExit: () => void }) {
   const gl = useThree((st) => st.gl);
+  useClearView(true);
   const keys = useRef(new Set<string>());
   const look = useRef<{ yaw: number; pitch: number } | null>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
@@ -1533,6 +1769,7 @@ function ItemNode({ id, design, look, ceilingM }: { id: string; design: Design; 
   const itemLook: Look = it.color ? { ...look, fabric: it.color, cabinet: it.color, cabinetFinish: undefined } : look;
   return (
     <group
+      userData={{ itemId: id }}
       position={[it.x * M, (it.elevation ?? 0) * M, it.y * M]}
       rotation-y={(-it.rot * Math.PI) / 180}
       onClick={(e) => {

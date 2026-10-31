@@ -18,6 +18,7 @@ import type {
   Room,
   RoomFinish,
   Snapshot,
+  TourScript,
   Underlay,
   Wall,
   WallKind,
@@ -97,6 +98,11 @@ interface State {
   deleteDesign: (id: string) => void;
   addExtraWall: (w: Wall) => void;
   replaceDesign: (d: Design) => void;
+  setTourScript: (designId: string, script: TourScript) => void;
+  tourVoice: boolean;
+  tourSubtitles: boolean;
+  tourSpeed: number; // 0.75 | 1 | 1.25 | 1.5
+  setTourNarration: (patch: { voice?: boolean; subtitles?: boolean; speed?: number }) => void;
   addSnapshot: (s: Snapshot) => void;
   removeSnapshot: (id: string) => void;
 
@@ -124,6 +130,9 @@ const partialize = (s: State) => ({
   leftOpen: s.leftOpen,
   rightOpen: s.rightOpen,
   rightTab: s.rightTab,
+  tourVoice: s.tourVoice,
+  tourSubtitles: s.tourSubtitles,
+  tourSpeed: s.tourSpeed,
 });
 type Persisted = ReturnType<typeof partialize>;
 type Stored = { state: Persisted; version?: number };
@@ -401,6 +410,13 @@ export const useStore = create<State>()(
           commit((p) => ({ ...p, designs: p.designs.map((d) => (d.id === next.id ? next : d)) }));
           set({ selection: null });
         },
+        setTourScript: (designId, script) =>
+          commit((p) => ({ ...p, designs: p.designs.map((d) => (d.id === designId ? { ...d, tourScript: script } : d)) }), false),
+        tourVoice: true,
+        tourSubtitles: true,
+        tourSpeed: 1,
+        setTourNarration: ({ voice, subtitles, speed }) =>
+          set((s) => ({ tourVoice: voice ?? s.tourVoice, tourSubtitles: subtitles ?? s.tourSubtitles, tourSpeed: speed ?? s.tourSpeed })),
         addSnapshot: (snap) => commit((p) => ({ ...p, snapshots: [...(p.snapshots ?? []), snap].slice(-24) }), false),
         removeSnapshot: (id) => {
           const snap = activeProject(get())?.snapshots?.find((x) => x.id === id);
