@@ -597,17 +597,21 @@ export function TourControls({
   useEffect(() => {
     cb.current = { onStop, onArrive, hold, onProgress, onDone };
   }, [onStop, onArrive, hold, onProgress, onDone]);
-  useEffect(() => {
-    t.current = 0;
-    view.current = null;
-    lastStop.current = -1;
-    lastArrive.current = -1;
-    lastTick.current = -1;
-    done.current = false;
-  }, [tour, run]);
+  const started = useRef<{ tour: Tour; run: number } | null>(null);
   useClearView(true);
 
   useFrame((state, dt) => {
+    // A new tour (or a restart) begins here rather than in an effect: effects can land after the
+    // first frame, which made the first stop "arrive" twice and its narration start twice.
+    if (started.current?.tour !== tour || started.current.run !== run) {
+      started.current = { tour, run };
+      t.current = 0;
+      view.current = null;
+      lastStop.current = -1;
+      lastArrive.current = -1;
+      lastTick.current = -1;
+      done.current = false;
+    }
     const cam = state.camera as THREE.PerspectiveCamera;
     const step = Math.min(dt, 0.1);
     if (playing && !done.current) {

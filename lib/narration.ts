@@ -116,10 +116,13 @@ export class Narrator {
       u.lang = this.voice?.lang ?? "en-GB";
       u.rate = this.rate;
       let finished = false;
+      // A cancelled sentence still reports "interrupted" a moment later: by then a newer sentence owns
+      // this.timer, so only ever clear our own.
+      let watchdog: ReturnType<typeof setTimeout> | null = null;
       const once = () => {
         if (finished) return;
         finished = true;
-        if (this.timer) clearTimeout(this.timer);
+        if (watchdog) clearTimeout(watchdog);
         advance();
       };
       u.onend = once;
@@ -127,7 +130,8 @@ export class Narrator {
       this.utter = u;
       speechSynthesis.speak(u);
       // Some browsers occasionally never report the end of speech: never let the tour wait forever.
-      this.timer = setTimeout(once, (speechSeconds(s) / this.rate) * 2000 + 2500);
+      watchdog = setTimeout(once, (speechSeconds(s) / this.rate) * 2000 + 2500);
+      this.timer = watchdog;
     } else {
       this.timer = setTimeout(advance, (speechSeconds(s) / this.rate) * 1000);
     }
