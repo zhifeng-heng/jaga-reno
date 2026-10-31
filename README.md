@@ -2,7 +2,7 @@
 
 Plan a 4-room HDB BTO renovation in 2D and 3D, try themes side by side, and see the reasoning behind every choice: practicality, cost, ease of cleaning, durability, our climate and HDB rules.
 
-Runs locally in your browser. Projects are saved in the browser (IndexedDB). Back them up with **Export → Back up project**.
+Runs locally on your computer. Your projects, designs, images and AI chats are saved twice: in the browser, and as a copy in the project folder under `.data/store/` (the newer copy wins when the app starts). The folder copy survives clearing the browser, switching browsers or changing the port, and `.data/` is never committed to git. For a file you can keep elsewhere or move to another computer, use **Export → Back up project** (includes images and AI chats).
 
 ## Run it
 

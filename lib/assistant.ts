@@ -1,8 +1,8 @@
 "use client";
 
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
-import { del as idbDel, get as idbGet, set as idbSet } from "idb-keyval";
+import { persist } from "zustand/middleware";
+import { durableStorage } from "./durable";
 import { applyEdit, askQuestion, requestConcept, requestEditRaw } from "./ai/client";
 import { getCatalog } from "./catalog";
 import { effectiveWalls, uid } from "./geometry";
@@ -36,6 +36,7 @@ interface AssistantState {
   send: (mode: AssistantMode, text: string, opts?: { themeId?: string }) => Promise<void>;
   undo: (msgId: string) => void;
   clear: (projectId: string) => void;
+  setThread: (projectId: string, msgs: ChatMsg[]) => void;
 }
 
 // What the user has selected, described for the AI ("the Queen bed (1520x2030mm) at …").
@@ -147,19 +148,12 @@ export const useAssistant = create<AssistantState>()(
     },
 
     clear: (projectId) => set((s) => ({ threads: { ...s.threads, [projectId]: [] } })),
+    setThread: (projectId, msgs) => set((s) => ({ threads: { ...s.threads, [projectId]: msgs } })),
   };
     },
     {
       name: "reno-assistant",
-      storage: createJSONStorage(() => ({
-        getItem: async (k) => (await idbGet<string>(k)) ?? null,
-        setItem: async (k, v) => {
-          await idbSet(k, v);
-        },
-        removeItem: async (k) => {
-          await idbDel(k);
-        },
-      })),
+      storage: durableStorage<Pick<AssistantState, "threads" | "drafts">>({ kind: "assistant" }),
       partialize: (s) => ({ threads: s.threads, drafts: s.drafts }),
     },
   ),

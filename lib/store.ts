@@ -1,8 +1,8 @@
 "use client";
 
-import { del as idbDel, get as idbGet, set as idbSet } from "idb-keyval";
 import { create } from "zustand";
-import { persist, type PersistStorage } from "zustand/middleware";
+import { persist } from "zustand/middleware";
+import { durableStorage } from "./durable";
 import { getCatalog } from "./catalog";
 import { labelPoint, nextRot, planBounds, rectCenter, uid } from "./geometry";
 import { collectGarbage, deleteImages, internaliseImages } from "./media";
@@ -62,7 +62,7 @@ interface State {
   createUploadProject: (name: string, underlay: Underlay) => string;
   deleteProject: (id: string) => void;
   renameProject: (name: string) => void;
-  importProject: (p: Project) => void;
+  importProject: (p: Project) => string;
   setView: (v: View) => void;
   select: (s: Selection) => void;
   setTool: (t: Tool) => void;
@@ -135,49 +135,15 @@ const partialize = (s: State) => ({
   tourSpeed: s.tourSpeed,
 });
 type Persisted = ReturnType<typeof partialize>;
-type Stored = { state: Persisted; version?: number };
 
-// Writes are coalesced: a drag produces dozens of state changes a second, and each would otherwise
-// serialise every project (snapshots included) and open a storage transaction. The latest value is
-// written 400 ms after the last change, and immediately when the tab is hidden or closed.
-let pendingWrite: { name: string; value: Stored } | null = null;
-let writeTimer: ReturnType<typeof setTimeout> | null = null;
-async function flushWrite() {
-  if (writeTimer) {
-    clearTimeout(writeTimer);
-    writeTimer = null;
-  }
-  const w = pendingWrite;
-  pendingWrite = null;
-  if (!w) return;
-  try {
-    await idbSet(w.name, JSON.stringify(w.value));
-    if (useStore.getState().saveError) useStore.setState({ saveError: null });
-  } catch (e) {
-    useStore.setState({ saveError: e instanceof Error ? e.message : String(e) });
-  }
-}
-if (typeof window !== "undefined") {
-  window.addEventListener("pagehide", () => void flushWrite());
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") void flushWrite();
-  });
-}
-
-const idbStorage: PersistStorage<Persisted> = {
-  getItem: async (name) => {
-    const raw = await idbGet<string>(name);
-    return raw ? (JSON.parse(raw) as Stored) : null;
+// Saved twice: in the browser and as a copy in the project folder (.data/store). Writes are coalesced
+// (a drag changes state dozens of times a second); see lib/durable.ts.
+const storage = durableStorage<Persisted>({
+  kind: "state",
+  onSaveError: (message) => {
+    if (useStore.getState().saveError !== message) useStore.setState({ saveError: message });
   },
-  setItem: async (name, value) => {
-    pendingWrite = { name, value: value as Stored };
-    writeTimer ??= setTimeout(() => void flushWrite(), 400);
-  },
-  removeItem: async (name) => {
-    pendingWrite = null;
-    await idbDel(name);
-  },
-};
+});
 
 export const useStore = create<State>()(
   persist(
@@ -272,6 +238,7 @@ export const useStore = create<State>()(
         importProject: (p) => {
           const copy = { ...p, id: uid("pj") };
           set({ projects: [...get().projects, copy], activeProjectId: copy.id, past: [], future: [] });
+          return copy.id;
         },
         setView: (view) => set({ view }),
         select: (selection) => set({ selection }),
@@ -518,7 +485,7 @@ export const useStore = create<State>()(
         }
         return s as never;
       },
-      storage: idbStorage,
+      storage,
       skipHydration: true,
       partialize,
       onRehydrateStorage: () => (_state, error) => {

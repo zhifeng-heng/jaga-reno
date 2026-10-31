@@ -41,6 +41,21 @@ const project = z
   })
   .passthrough();
 
+const chatMsg = z
+  .object({ id: z.string(), role: z.enum(["user", "assistant"]), mode: z.enum(["new", "edit", "ask"]), text: z.string(), at: z.number() })
+  .passthrough();
+
+// The AI conversation saved with a backup (older backups have none).
+export function parseBackupChat(text: string) {
+  try {
+    const raw = JSON.parse(text) as { chat?: unknown };
+    const r = z.array(chatMsg).safeParse(raw.chat ?? []);
+    return r.success ? (r.data as unknown as import("./assistant").ChatMsg[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function parseProjectFile(text: string): Project {
   let raw: unknown;
   try {
@@ -55,5 +70,7 @@ export function parseProjectFile(text: string): Project {
   }
   const p = r.data;
   const activeDesignId = p.designs.some((d) => d.id === p.activeDesignId) ? p.activeDesignId! : p.designs[0].id;
-  return { ...p, activeDesignId, profile: { ...DEFAULT_PROFILE, ...(p.profile ?? {}) } } as unknown as Project;
+  const { chat: _chat, ...rest } = p as typeof p & { chat?: unknown };
+  void _chat; // restored separately (parseBackupChat), not part of the project data
+  return { ...rest, activeDesignId, profile: { ...DEFAULT_PROFILE, ...(p.profile ?? {}) } } as unknown as Project;
 }

@@ -12,16 +12,34 @@ import type { Project, Snapshot, Underlay } from "./types";
 const store = typeof indexedDB === "undefined" ? undefined : createStore("reno-media", "images");
 const cache = new Map<string, string>();
 
+// Each image is also copied to the project folder (.data/store/media), like the rest of the data.
+const diskUrl = (id: string) => `/api/storage?media=${encodeURIComponent(id)}`;
+function putDisk(id: string, dataUrl: string) {
+  return fetch(diskUrl(id), { method: "PUT", body: dataUrl })
+    .then((r) => {
+      if (!r.ok) throw new Error(`status ${r.status}`);
+    })
+    .catch((e) => console.warn(`Couldn't copy image ${id} to the project folder`, e));
+}
+
 export async function putImage(id: string, dataUrl: string) {
   cache.set(id, dataUrl);
   if (store) await set(id, dataUrl, store);
+  void putDisk(id, dataUrl);
 }
 
 export async function getImage(id: string | undefined): Promise<string | undefined> {
   if (!id) return undefined;
   const hit = cache.get(id);
   if (hit) return hit;
-  const v = store ? await get<string>(id, store) : undefined;
+  let v = store ? await get<string>(id, store) : undefined;
+  if (!v) {
+    // Not in this browser (cleared, or another browser): fetch the folder copy and keep it here too.
+    v = await fetch(diskUrl(id), { cache: "no-store" })
+      .then((r) => (r.ok ? r.text() : undefined))
+      .catch(() => undefined);
+    if (v && store) await set(id, v, store).catch(() => undefined);
+  }
   if (v) cache.set(id, v);
   return v;
 }
@@ -29,6 +47,7 @@ export async function getImage(id: string | undefined): Promise<string | undefin
 export async function deleteImages(ids: string[]) {
   for (const id of ids) cache.delete(id);
   if (store && ids.length) await delMany(ids, store);
+  await Promise.all(ids.map((id) => fetch(diskUrl(id), { method: "DELETE" }).catch(() => undefined)));
 }
 
 // React: the image for an id (undefined while loading or if missing).
@@ -114,7 +133,8 @@ export async function externaliseImages(p: Project): Promise<Project> {
   return { ...p, snapshots, underlay };
 }
 
-// Removes stored images no project refers to any more (run at start-up, when there's no undo history).
+// At start-up (no undo history yet): remove images no project refers to any more, and make sure
+// every image in use has its copy in the project folder.
 export async function collectGarbage(projects: Project[]) {
   if (!store) return;
   const used = new Set<string>();
@@ -122,8 +142,17 @@ export async function collectGarbage(projects: Project[]) {
     for (const s of p.snapshots ?? []) if (s.imageId) used.add(s.imageId);
     if (p.underlay?.imageId) used.add(p.underlay.imageId);
   }
-  const all = (await keys(store)) as string[];
-  const unused = all.filter((k) => !used.has(k));
+  const local = (await keys(store)) as string[];
+  const onDisk: string[] = await fetch("/api/storage?media=*", { cache: "no-store" })
+    .then((r) => (r.ok ? r.json() : []))
+    .catch(() => []);
+  const unused = [...new Set([...local, ...onDisk])].filter((k) => !used.has(k));
   if (unused.length) await deleteImages(unused);
+  const diskSet = new Set(onDisk);
+  for (const id of local) {
+    if (!used.has(id) || diskSet.has(id)) continue;
+    const v = await get<string>(id, store);
+    if (v) await putDisk(id, v);
+  }
 }
 

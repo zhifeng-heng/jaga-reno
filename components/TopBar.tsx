@@ -25,7 +25,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { useUsage } from "@/lib/ai/client";
 import { alertDialog, confirmDialog } from "@/components/dialog";
-import { parseProjectFile } from "@/lib/importProject";
+import { useAssistant } from "@/lib/assistant";
+import { parseBackupChat, parseProjectFile } from "@/lib/importProject";
 import { externaliseImages, internaliseImages } from "@/lib/media";
 import { download3dPng, downloadPlanPng, downloadScheduleCsv, openReport } from "@/lib/report";
 import { selectLeftOpen, selectRightOpen, useDesign, useProject, useStore } from "@/lib/store";
@@ -333,7 +334,9 @@ function ExportMenu({ project }: { project: Project }) {
     }
   };
   const exportJson = async () => {
-    const blob = new Blob([JSON.stringify(await externaliseImages(project))], { type: "application/json" });
+    // Everything for this project, including its images and the AI conversation.
+    const backup = { ...(await externaliseImages(project)), chat: useAssistant.getState().threads[project.id] ?? [] };
+    const blob = new Blob([JSON.stringify(backup)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `${project.name}.reno.json`;
@@ -362,7 +365,7 @@ function ExportMenu({ project }: { project: Project }) {
           <MenuItem icon={<Sheet size={14} />} title="Furniture & finishes list (CSV)" desc="Opens in Excel / Google Sheets — handy for quotes" onClick={run(() => downloadScheduleCsv(project, design))} />
           <div className="my-1 h-px bg-stone-100" />
           <div className="px-2.5 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">Whole project</div>
-          <MenuItem icon={<FileJson size={14} />} title="Back up project (.json)" desc="All designs — restore or move to another computer" onClick={run(exportJson)} />
+          <MenuItem icon={<FileJson size={14} />} title="Back up project (.json)" desc="All designs, images and AI chats — restore or move to another computer" onClick={run(exportJson)} />
           <MenuItem
             icon={<Upload size={14} />}
             title="Import project file"
@@ -382,7 +385,10 @@ function ExportMenu({ project }: { project: Project }) {
           const f = e.target.files?.[0];
           if (!f) return;
           try {
-            useStore.getState().importProject(await internaliseImages(parseProjectFile(await f.text())));
+            const text = await f.text();
+            const id = useStore.getState().importProject(await internaliseImages(parseProjectFile(text)));
+            const chat = parseBackupChat(text);
+            if (chat.length) useAssistant.getState().setThread(id, chat);
           } catch (err) {
             void alertDialog({ title: "Couldn't import that file", message: err instanceof Error ? err.message : "That file isn't a Reno Studio backup." });
           }
