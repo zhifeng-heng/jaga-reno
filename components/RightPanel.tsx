@@ -72,10 +72,11 @@ export default function RightPanel() {
       aria-label={tab === "assistant" ? "AI assistant" : "Design details"}
       className={clsx(
         "flex flex-col bg-white",
-        mode === "docked" && "h-full shrink-0 border-l border-stone-200/80 transition-[width]",
+        mode === "docked" && "h-full shrink-0 border-l border-stone-200/80",
         mode === "overlay" && "absolute inset-y-0 right-0 z-30 border-l border-stone-200 shadow-2xl",
         mode === "sheet" && "fixed inset-x-0 bottom-14 z-40 h-[80dvh] overflow-hidden rounded-t-2xl shadow-2xl",
-        mode !== "sheet" && (tab === "assistant" ? "w-[400px]" : "w-[340px]"),
+        // Same width for both tabs, so switching doesn't resize the plan / 3D view.
+        mode !== "sheet" && "w-[400px]",
       )}
     >
       <div className="flex h-11 shrink-0 items-center gap-1 border-b border-stone-100 px-2">
