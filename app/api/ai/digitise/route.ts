@@ -1,7 +1,7 @@
 import { DIGITISE_SCHEMA } from "@/lib/ai/context";
 import { AiError, callClaude, jsonError } from "@/lib/ai/server";
 
-export const maxDuration = 300;
+export const maxDuration = 800;
 
 interface Body {
   image: string; // data URL (PNG/JPEG), already downscaled by the client
@@ -30,7 +30,7 @@ Be precise; prefer axis-aligned geometry where the drawing is orthogonal.`;
           { type: "image", source: { type: "base64", media_type: mediaType, data: m[2] } },
           { type: "text", text: `Digitise this floor plan.${hint ? ` Notes from the user: ${hint}` : ""}` },
         ],
-        maxTokens: 20000,
+        maxTokens: 64000, // includes thinking; a cut-off answer is paid for and wasted, so leave plenty of room
         effort: "high",
         schema: DIGITISE_SCHEMA,
       },

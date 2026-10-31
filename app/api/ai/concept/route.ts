@@ -14,7 +14,7 @@ import {
 import { callClaude, estimateTokens, jsonError } from "@/lib/ai/server";
 import type { Design, HouseholdProfile, Plan } from "@/lib/types";
 
-export const maxDuration = 300;
+export const maxDuration = 800;
 
 interface Body {
   plan: Plan;
@@ -66,7 +66,7 @@ Create one complete, buildable concept. Work efficiently: decide the layout room
         route: "concept",
         system,
         content: [{ type: "text", text: user }],
-        maxTokens: 32000,
+        maxTokens: 64000, // includes thinking; a cut-off answer is paid for and wasted, so leave plenty of room
         effort: "medium",
         schema: conceptSchema(plan),
       },

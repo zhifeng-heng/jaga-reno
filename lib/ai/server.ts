@@ -144,7 +144,9 @@ export async function callClaude(opts: CallOpts, estInputTokens: number) {
     spentKnown = next.spentUsd;
 
     if (msg.stop_reason === "refusal") throw new AiError("The model declined this request. Try rephrasing.", 422);
-    if (msg.stop_reason === "max_tokens") throw new AiError("The response was cut off. Try a shorter brief.", 502);
+    if (msg.stop_reason === "max_tokens") {
+      throw new AiError(`The AI ran out of room before finishing, so nothing was changed ($${usd.toFixed(2)} used). Try again, or split the request into one room at a time.`, 502);
+    }
     const text = msg.content
       .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === "text")
       .map((b) => b.text)

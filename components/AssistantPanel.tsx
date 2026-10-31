@@ -25,9 +25,9 @@ const MODES: Record<AssistantMode, { label: string; icon: React.ReactNode; cost:
   edit: {
     label: "Change design",
     icon: <PencilLine size={13} />,
-    cost: "≈ $0.05–0.30",
-    wait: "30–90 s",
-    expect: 50,
+    cost: "≈ $0.05–0.60",
+    wait: "30 s–3 min",
+    expect: 80,
     placeholder: "Describe the change… e.g. “Move the TV to the other wall and add a reading corner by the window”",
   },
   ask: {
@@ -186,9 +186,18 @@ export default function AssistantPanel() {
             )}
           </div>
         )}
-        {thread.map((msg) => (
-          <Message key={msg.id} msg={msg} activeDesignId={design.id} canUndo={msg.id === lastEdit?.id && !msg.undone && msg.histLen === pastLen} />
-        ))}
+        {thread.map((msg, i) => {
+          // A failed request can go straight back into the box to resend or trim.
+          const asked = msg.error && thread[i - 1]?.role === "user" ? thread[i - 1] : null;
+          const retry = asked
+            ? () => {
+                setMode(asked.mode);
+                useAssistant.getState().setDraft(asked.mode, asked.text);
+                setTimeout(() => inputRef.current?.focus(), 0);
+              }
+            : undefined;
+          return <Message key={msg.id} msg={msg} activeDesignId={design.id} canUndo={msg.id === lastEdit?.id && !msg.undone && msg.histLen === pastLen} onRetry={retry} />;
+        })}
         {busy && (
           <div className="flex items-start gap-2 rounded-xl bg-amber-50/70 px-3 py-2.5 text-[12px] text-amber-900">
             <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin" />
@@ -288,7 +297,7 @@ export default function AssistantPanel() {
   );
 }
 
-function Message({ msg, activeDesignId, canUndo }: { msg: ChatMsg; activeDesignId: string; canUndo: boolean }) {
+function Message({ msg, activeDesignId, canUndo, onRetry }: { msg: ChatMsg; activeDesignId: string; canUndo: boolean; onRetry?: () => void }) {
   const st = useStore.getState;
   if (msg.role === "user") {
     return (
@@ -299,7 +308,16 @@ function Message({ msg, activeDesignId, canUndo }: { msg: ChatMsg; activeDesignI
     );
   }
   if (msg.error) {
-    return <div className="mr-6 rounded-2xl rounded-tl-sm bg-red-50 px-3 py-2 text-[12.5px] leading-relaxed text-red-800">{msg.text}</div>;
+    return (
+      <div className="mr-6 rounded-2xl rounded-tl-sm bg-red-50 px-3 py-2 text-[12.5px] leading-relaxed text-red-800">
+        {msg.text}
+        {onRetry && (
+          <button onClick={onRetry} className="mt-1.5 block rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-red-800 ring-1 ring-red-200 hover:bg-red-100">
+            Edit and resend
+          </button>
+        )}
+      </div>
+    );
   }
   return (
     <div className="mr-4 rounded-2xl rounded-tl-sm bg-white px-3 py-2.5 text-[12.5px] leading-relaxed text-stone-700 ring-1 ring-stone-200">

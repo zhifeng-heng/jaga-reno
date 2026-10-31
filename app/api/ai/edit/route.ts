@@ -14,7 +14,7 @@ import {
 import { callClaude, estimateTokens, jsonError } from "@/lib/ai/server";
 import type { Design, HouseholdProfile, Plan } from "@/lib/types";
 
-export const maxDuration = 300;
+export const maxDuration = 800;
 
 interface Body {
   plan: Plan;
@@ -63,7 +63,7 @@ Work efficiently and return only the changes.`;
         route: "edit",
         system,
         content: [{ type: "text", text: user }],
-        maxTokens: 20000,
+        maxTokens: 64000, // includes thinking; a cut-off answer is paid for and wasted, so leave plenty of room
         effort: "medium",
         schema: editSchema(plan),
       },
